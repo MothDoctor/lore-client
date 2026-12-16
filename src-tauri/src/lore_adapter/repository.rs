@@ -161,6 +161,20 @@ pub async fn lore_shared_store_info(
     .await
 }
 
+/// 0 沿用 Lore 默认值。IPC 以 MiB 传递大小，避免 JavaScript 大整数丢失字节精度。
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreLimits {
+    max_size_mib: u32,
+    max_capacity: u64,
+}
+
+impl StoreLimits {
+    fn max_size(&self) -> u64 {
+        u64::from(self.max_size_mib) * 1024 * 1024
+    }
+}
+
 /// 创建并登记远端对应的设备级 Shared Store。
 ///
 /// `parent_path` 是用户选择的既有父目录；Lore 会在其下创建按远端隔离的目录，
@@ -171,8 +185,10 @@ pub async fn lore_shared_store_create(
     remote_url: String,
     parent_path: Option<String>,
     make_default: bool,
+    store_limits: Option<StoreLimits>,
 ) -> Result<LoreOperationResult, LoreCommandError> {
     let remote_url = validate_server_url(&remote_url)?;
+    let limits = store_limits.unwrap_or_default();
     let parent_path = match parent_path.filter(|path| !path.is_empty()) {
         Some(path) => Some(display_path_without_windows_verbatim_prefix(
             &validate_existing_directory(&path, "Shared Store parent directory")?,
@@ -187,6 +203,8 @@ pub async fn lore_shared_store_create(
                     remote_url: remote_url.into(),
                     path: parent_path.unwrap_or_default().into(),
                     make_default: u8::from(make_default),
+                    max_size: limits.max_size(),
+                    max_capacity: limits.max_capacity,
                 },
                 callback,
             ))
@@ -562,6 +580,7 @@ pub async fn lore_repository_clone(
     layer_metadata_key: Option<String>,
     use_shared_store: bool,
     shared_store_path: Option<String>,
+    store_limits: Option<StoreLimits>,
     dependency_root_files: Vec<String>,
     dependency_tags: Vec<String>,
     dependency_recursive: bool,
@@ -569,6 +588,10 @@ pub async fn lore_repository_clone(
     user_id: Option<String>,
 ) -> Result<LoreCloneResult, LoreCommandError> {
     let repository_url = build_repository_url(&server_url, &repository_name)?;
+    // 共享 Store 统一从 shared_store.toml 读取限制。
+    let limits = store_limits
+        .filter(|_| !use_shared_store)
+        .unwrap_or_default();
     let destination = validate_clone_destination(&destination_parent, &directory_name)?;
     let view_path = validate_optional_file(view_path, "Selective sync rules file")?;
     let target_revision = validate_optional_clone_target(target_revision)?;
@@ -621,6 +644,8 @@ pub async fn lore_repository_clone(
                         LoreSharedStoreMode::Inherit
                     },
                     shared_store_path: shared_store_path.unwrap_or_default().into(),
+                    max_size: limits.max_size(),
+                    max_capacity: limits.max_capacity,
                     root_files: to_lore_array(dependency_root_files),
                     dependency_tags: to_lore_array(dependency_tags),
                     dependency_recursive: u8::from(dependency_recursive),
@@ -896,80 +921,93 @@ pub(super) fn enrich_workspace_status_content_classification(
 
 /// 完整 Status 把已暂存的整目录删除折叠为目录节点。
 ///
-/// 以这些目录为根的只读 Status 会逐个报告其下被删除的文件，暂存区因此能按文件展示 Diff 和 Unstage。
-/// 读取失败时保留目录事件。
+/// Lore 每次只展开一层。逐层批量读取，同层目录共享一次只读 Status。
+/// 无法继续展开时保留对应目录行。如果用户同时改变了暂存区，避免拼接不同修订。
 fn expand_staged_directory_deletes(
     repository_path: &str,
     validated_repository_path: PathBuf,
-    result: LoreOperationResult,
+    mut result: LoreOperationResult,
 ) -> LoreOperationResult {
     if result.status != 0 {
         return result;
     }
-    let directories = result
-        .events
-        .iter()
-        .filter(|event| is_staged_status_event(event, "directory", "delete"))
-        .filter_map(|event| event.pointer("/data/path").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    if directories.is_empty() {
-        return result;
-    }
-    let Ok(paths) = directories
-        .iter()
-        .map(lore_revision::util::path::RelativePath::new_from_initial_path)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return result;
-    };
-    let Ok(globals) = global_args(repository_path) else {
-        return result;
-    };
-    match run_operation("repository.status.deleted_directories", move |callback| {
-        run_read_only_repository_status(validated_repository_path, globals, Some(paths), callback)
-    }) {
-        Ok(expanded) if expanded.status == 0 => {
-            merge_staged_directory_deletes(result, &directories, expanded.events)
+    let mut visited = BTreeSet::new();
+    loop {
+        let directories = result
+            .events
+            .iter()
+            .filter(|event| is_staged_status_event(event, "directory", "delete"))
+            .filter_map(|event| event.pointer("/data/path").and_then(Value::as_str))
+            .filter(|path| !path.is_empty() && visited.insert((*path).to_owned()))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if directories.is_empty() {
+            return result;
         }
-        _ => result,
+        let Ok(paths) = directories
+            .iter()
+            .map(lore_revision::util::path::RelativePath::new_from_initial_path)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return result;
+        };
+        let Ok(globals) = global_args(repository_path) else {
+            return result;
+        };
+        let root = validated_repository_path.clone();
+        let Ok(expanded) =
+            run_operation("repository.status.deleted_directories", move |callback| {
+                run_read_only_repository_status(root, globals, Some(paths), callback)
+            })
+        else {
+            return result;
+        };
+        result.duration_ms += expanded.duration_ms;
+        if expanded.status != 0
+            || conflict_revision_ids(&expanded.events) != conflict_revision_ids(&result.events)
+        {
+            return result;
+        }
+        result = merge_staged_directory_deletes(result, &directories, expanded.events);
     }
 }
 
-/// 用目录下已暂存的删除文件替换对应目录事件；没有取回文件的目录事件保持原样。
+/// 只接收所查目录的直接子节点。空目录或未返回子项的目录保留原始事件。
 pub(super) fn merge_staged_directory_deletes(
     mut result: LoreOperationResult,
     directories: &[String],
     expanded_events: Vec<Value>,
 ) -> LoreOperationResult {
-    let mut files_by_directory = BTreeMap::<&str, Vec<Value>>::new();
+    let mut children: BTreeMap<&str, Vec<Value>> = directories
+        .iter()
+        .map(|path| (path.as_str(), Vec::new()))
+        .collect();
     for event in expanded_events {
-        if !is_staged_status_event(&event, "file", "delete") {
+        if !is_staged_status_event(&event, "file", "delete")
+            && !is_staged_status_event(&event, "directory", "delete")
+        {
             continue;
         }
-        let Some(path) = event.pointer("/data/path").and_then(Value::as_str) else {
+        let Some((parent, _)) = event["data"]["path"]
+            .as_str()
+            .and_then(|path| path.rsplit_once('/'))
+        else {
             continue;
         };
-        let Some(directory) = directories.iter().find(|directory| {
-            path.strip_prefix(directory.as_str())
-                .is_some_and(|suffix| suffix.starts_with('/'))
-        }) else {
-            continue;
-        };
-        files_by_directory
-            .entry(directory.as_str())
-            .or_default()
-            .push(event);
+        if let Some(entries) = children.get_mut(parent) {
+            entries.push(event);
+        }
     }
-
-    result.events = std::mem::take(&mut result.events)
+    result.events = result
+        .events
         .into_iter()
         .flat_map(|event| {
-            let files = is_staged_status_event(&event, "directory", "delete")
-                .then(|| event.pointer("/data/path").and_then(Value::as_str))
+            let entries = is_staged_status_event(&event, "directory", "delete")
+                .then(|| event["data"]["path"].as_str())
                 .flatten()
-                .and_then(|path| files_by_directory.remove(path));
-            files.unwrap_or_else(|| vec![event])
+                .and_then(|path| children.remove(path))
+                .filter(|entries| !entries.is_empty());
+            entries.unwrap_or_else(|| vec![event])
         })
         .collect();
     result

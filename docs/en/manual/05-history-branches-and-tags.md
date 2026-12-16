@@ -23,8 +23,12 @@ Display options control columns and lane mode.
 
 ## Inspector
 
-Overview shows identity, time, parents, and source. Author presentation follows one
-stable rule set:
+The Inspector opens Changes by default, including for users who previously selected
+Overview. The Markdown message above the file list and Diff supports lists and code.
+Images display their alternative text. Use File Tree to find files that did not change
+in this Revision.
+
+The author display depends on the recorded identity.
 
 - `Name <email>` shows the name and a separate email; the email supplies Gravatar.
 - An email-only identity shows the complete email once as the author while still using
@@ -79,6 +83,12 @@ without layers are unaffected.
 The dialog displays source Branch, source Revision, and new name. Creating from history
 uses the selected Revision’s real source Branch. Creating from a Branch uses its exact
 Latest. On success, the workspace attaches to the new Branch.
+
+**Branch scope** is optional. Leave it blank to inherit the source scope, or enter a
+live scope name or ID on a server that supports scopes. In **Repository Tools →
+Branch Collaboration**, look up a scope by name or ID before renaming or archiving it.
+Archiving frees the name and keeps the branches. Save the ID, then look it up and
+enter a new name to restore it. The default scope is read-only.
 
 ## Tags
 

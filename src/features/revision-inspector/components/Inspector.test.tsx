@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import i18n from '../../../i18n'
 import { parseRepository } from '../../../services/lore/repositories'
 import { projectRevisionHistory } from '../../../services/lore/revisions'
-import { Inspector, RevisionDescription } from './Inspector'
+import { Inspector, InspectorTabs, RevisionDescription } from './Inspector'
 
 describe('Revision Inspector history localization', () => {
   it('renders already-loaded revision facts after changing language without a history reload', async () => {
@@ -28,6 +28,9 @@ describe('Revision Inspector history localization', () => {
       renderToStaticMarkup(
         <Inspector
           revision={revision}
+          activeTab="changes"
+          onTabChange={() => undefined}
+          changeListReady
           files={[]}
           diffs={[]}
           changeListLoading={false}
@@ -47,7 +50,10 @@ describe('Revision Inspector history localization', () => {
       const english = render()
       expect(english).toContain('Unknown author')
       expect(english).toContain('Unknown time')
-      expect(english).not.toContain('inspector-tabs')
+      expect(english).toContain('inspector-tabs')
+      expect(english).toContain('File Tree')
+      expect(english).not.toContain('Overview')
+      expect(english).toContain('revision-changes-workspace')
 
       await i18n.changeLanguage('zh-CN')
       const chinese = render()
@@ -92,5 +98,28 @@ describe('Revision Inspector Markdown description', () => {
     expect(html).toContain('<span class="inspector__description-image-alt">diagram</span>')
     expect(html).not.toContain('<img')
     expect(html).not.toContain('<script>')
+  })
+})
+
+describe('Revision Inspector change counts', () => {
+  it('does not render an unknown lightweight change count as zero', () => {
+    const html = renderToStaticMarkup(
+      <InspectorTabs activeTab="changes" filesChanged={undefined} onTabChange={() => undefined} />
+    )
+
+    // 文案取决于当前测试进程的全局语言；这里只验证未知数量不会被伪装为真实的零。
+    expect(html).not.toContain('<small>0</small>')
+  })
+
+  it('renders the exact lightweight change count after loading', () => {
+    const zeroHtml = renderToStaticMarkup(
+      <InspectorTabs activeTab="changes" filesChanged={0} onTabChange={() => undefined} />
+    )
+    const nonZeroHtml = renderToStaticMarkup(
+      <InspectorTabs activeTab="changes" filesChanged={3} onTabChange={() => undefined} />
+    )
+
+    expect(zeroHtml).toContain('<small>0</small>')
+    expect(nonZeroHtml).toContain('<small>3</small>')
   })
 })

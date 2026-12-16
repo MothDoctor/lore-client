@@ -45,7 +45,7 @@ describe('revision file menu paths', () => {
     )
   })
 
-  it('keeps history and restore actions for files without a revision change', () => {
+  it('keeps history and restore actions for unchanged files in the complete tree', () => {
     expect(
       revisionFileMenuCapabilities({
         source: 'tree',
@@ -54,12 +54,13 @@ describe('revision file menu paths', () => {
       })
     ).toEqual({
       canOpenChange: false,
+      canShowInTree: false,
       canOpenHistory: true,
       canReset: true
     })
   })
 
-  it('keeps change, history, and restore actions in the changes view', () => {
+  it('keeps change, locate, history, and restore actions in the changes view', () => {
     expect(
       revisionFileMenuCapabilities({
         source: 'changes',
@@ -68,6 +69,7 @@ describe('revision file menu paths', () => {
       })
     ).toEqual({
       canOpenChange: true,
+      canShowInTree: true,
       canOpenHistory: true,
       canReset: true
     })

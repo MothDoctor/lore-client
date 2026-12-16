@@ -607,6 +607,73 @@ fn structural_status_preserves_real_staged_changes() {
 }
 
 #[test]
+fn staged_directory_delete_exposes_nested_files_and_allows_individual_unstage() {
+    use tauri::async_runtime::block_on;
+    let _scope = test_operation_scope();
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let path = repo.to_string_lossy().into_owned();
+    initialize_repository(&path, "nested-delete", "", "tester", None, false, None).unwrap();
+    std::fs::create_dir_all(repo.join("Assets/Art/Light")).unwrap();
+    let files = ["Assets/a.txt", "Assets/Art/b.txt", "Assets/Art/Light/c.txt"];
+    for file in files {
+        std::fs::write(repo.join(file), file).unwrap();
+    }
+    std::fs::write(repo.join("README.md"), "unchanged").unwrap();
+    let stage_all = || {
+        assert_eq!(
+            block_on(lore_stage(test_operation_context(), path.clone(), vec![]))
+                .unwrap()
+                .status,
+            0
+        )
+    };
+    stage_all();
+    assert_eq!(
+        block_on(lore_commit(
+            test_operation_context(),
+            path.clone(),
+            "Initial".into(),
+            None
+        ))
+        .unwrap()
+        .status,
+        0
+    );
+    std::fs::rename(repo.join("Assets"), root.path().join("removed")).unwrap();
+    stage_all();
+    let staged = || {
+        let status = block_on(lore_repository_status(
+            test_operation_context(),
+            path.clone(),
+        ))
+        .unwrap();
+        assert_eq!(status.status, 0);
+        status
+            .events
+            .into_iter()
+            .filter(|e| {
+                e["tagName"] == "repositoryStatusFile"
+                    && e["data"]["flagStaged"] == true
+                    && e["data"]["action"] == "delete"
+                    && e["data"]["type"] == "file"
+            })
+            .map(|e| e["data"]["path"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(staged(), files.map(String::from).into());
+    let result = block_on(super::workspace::lore_unstage(
+        test_operation_context(),
+        path.clone(),
+        vec![files[1].into()],
+    ))
+    .unwrap();
+    assert_eq!(result.status, 0, "{:?}", result.events);
+    assert_eq!(staged(), [files[0].to_owned(), files[2].to_owned()].into());
+}
+
+#[test]
 fn staged_directory_delete_is_replaced_by_its_deleted_files() {
     let status_event = |path: &str, node_type: &str, action: &str, staged: bool| {
         serde_json::json!({
@@ -2350,6 +2417,7 @@ fn conflict_resolution_preconditions_reject_stale_content_and_session() {
         current_revision: "current".to_owned(),
         staged_revision: "staged".to_owned(),
         incoming_revision: Some("incoming".to_owned()),
+        link_conflicts: Vec::new(),
     };
     let changed_session = LoreConflictSession {
         staged_revision: "new-staged".to_owned(),
@@ -4583,6 +4651,7 @@ fn real_lore_repository_can_be_created_and_events_read() {
         source_revision.clone(),
         "main".to_owned(),
         source_revision.clone(),
+        String::new(),
     )
     .expect("Creating a branch from a revision should return a structured result");
     assert_eq!(branch_result.request_id, operation_context.request_id);
@@ -4611,6 +4680,7 @@ fn real_lore_repository_can_be_created_and_events_read() {
         source_revision.clone(),
         "feature/from-revision".to_owned(),
         source_revision.clone(),
+        String::new(),
     )
     .expect("Duplicate branch creation should also return a structured result");
     assert_eq!(duplicate_result.request_id, operation_context.request_id);
@@ -4997,4 +5067,85 @@ fn workspace_identity_validation_preserves_real_trailing_spaces() {
         validate_existing_directory(spaced.to_str().unwrap(), "Workspace").unwrap(),
         expected
     );
+}
+
+#[test]
+fn named_ffi_codes_match_the_embedded_lore_enum() {
+    use lore_revision::event::LoreErrorCode;
+    for code in 1..=255 {
+        let upstream = LoreErrorCode::from_ffi_code(code);
+        let expected = (upstream != LoreErrorCode::Internal).then(|| format!("{upstream:?}"));
+        assert_eq!(
+            lore_error_code_name(code),
+            expected.as_deref(),
+            "code {code}"
+        );
+    }
+}
+
+#[test]
+fn remote_list_failure_is_not_evidence_of_an_empty_remote() {
+    let result = |status, events| LoreOperationResult {
+        request_id: test_operation_context().request_id,
+        workspace_key: None,
+        operation: "branch.list",
+        status,
+        duration_ms: 1,
+        events,
+    };
+    let complete = serde_json::json!({"tagName":"complete","data":{"status":0}});
+    let mut local = result(
+        0,
+        vec![
+            branch_list_entry("local", "main", "id", ZERO_HASH),
+            complete.clone(),
+        ],
+    );
+    let begin = serde_json::json!({"tagName":"branchListBegin","data":{"location":"remote"}});
+    let end = serde_json::json!({"tagName":"branchListEnd","data":{"location":"remote","count":0}});
+    append_remote_branches(
+        &mut local,
+        result(
+            29,
+            vec![
+                begin.clone(),
+                branch_list_entry("remote", "main", "id", ZERO_HASH),
+            ],
+        ),
+    );
+    assert_eq!(local.events.len(), 2);
+    assert!(!published_branch_tips_are_zero(&local, "main"));
+    append_remote_branches(
+        &mut local,
+        result(0, vec![begin.clone(), end.clone(), complete.clone()]),
+    );
+    assert_eq!(local.events[1..], [begin, end, complete]);
+    assert_eq!(local.duration_ms, 3);
+}
+
+#[test]
+fn merge_link_conflict_retains_mount_and_both_pins_from_lore() {
+    use lore_revision::branch::merge::{
+        LoreBranchMergeLinkPinConflictEventData, LoreLinkPinSideData,
+    };
+    let event = LoreEvent::BranchMergeLinkPinConflict(LoreBranchMergeLinkPinConflictEventData {
+        link_path: "Content/Shared".into(),
+        repository: Default::default(),
+        mine: LoreLinkPinSideData {
+            source_path: "Art".into(),
+            ..Default::default()
+        },
+        theirs: LoreLinkPinSideData {
+            flags: 1,
+            ..Default::default()
+        },
+    });
+    let conflicts = operations::parse_link_conflicts(&[serialize_lore_event(&event)]).unwrap();
+    assert_eq!(conflicts[0].link_path, "Content/Shared");
+    assert_eq!(conflicts[0].mine.source_path, "Art");
+    assert_eq!(conflicts[0].theirs.flags, 1);
+    assert!(operations::parse_link_conflicts(&[serde_json::json!({
+        "tagName":"branchMergeLinkPinConflict", "data":{}
+    })])
+    .is_err());
 }

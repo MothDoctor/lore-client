@@ -1856,12 +1856,17 @@ button.sidebar__repo-mark:focus-visible {
 
 .inspector {
   display: grid;
-  grid-template-rows: 42px auto minmax(0, 1fr);
+  grid-template-rows: 42px auto 32px minmax(0, 1fr);
   background: var(--bg-workspace);
 }
 
 .inspector--empty {
   grid-template-rows: minmax(0, 1fr);
+}
+
+.inspector__identity > div {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .inspector__identity {
@@ -2098,292 +2103,53 @@ button.sidebar__repo-mark:focus-visible {
   font-style: italic;
 }
 
-.inspector__body {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.overview-tab {
-  min-height: 100%;
-  padding: 14px;
-  background: var(--bg-workspace);
-  /*
-   * 应用外壳默认禁止文本选区；Revision 标题、描述与元数据是只读信息，
-   * 用户需要框选复制，因此在概览页恢复原生文本选择。
-   */
-  -webkit-user-select: text;
-  user-select: text;
-}
-
-.revision-summary {
-  padding-bottom: 14px;
+.inspector-tabs {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: stretch;
+  padding-left: 7px;
   border-bottom: 1px solid var(--line);
-}
-
-.revision-summary__lead {
-  max-width: 680px;
-}
-
-.summary-kicker {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 7px;
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-}
-
-.revision-summary h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: clamp(14px, 1.2vw, 18px);
-  font-weight: 570;
-  letter-spacing: -0.015em;
-}
-
-.revision-summary p {
-  max-width: 660px;
-  margin: 8px 0 0;
-  color: var(--text-soft);
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.metadata-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-  margin-top: 13px;
-}
-
-.metadata-grid article {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: 19px minmax(0, 1fr);
-  gap: 3px 5px;
-  padding: 9px;
-  border: 1px solid var(--line-soft);
-  border-radius: 3px;
   background: var(--bg-raised);
 }
 
-.metadata-grid article > svg {
-  grid-row: 1 / 3;
-  align-self: center;
-  color: var(--faint);
-}
-
-.metadata-grid article span {
-  color: var(--faint);
-  font-size: 10px;
-}
-
-.metadata-grid article strong {
-  overflow: hidden;
-  color: var(--text-soft);
-  font-size: 11px;
-  font-weight: 520;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.metadata-grid__identity {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.metadata-grid__identity small {
-  overflow: hidden;
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.provenance-card {
-  margin-top: 13px;
-  padding: 11px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--bg-subtle);
-}
-
-.provenance-card header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.provenance-card header > div {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.provenance-card header svg {
-  color: var(--accent);
-}
-
-.provenance-card header strong {
-  font-size: 11px;
-  font-weight: 560;
-}
-
-.provenance-card header > span {
-  color: var(--faint);
-  font-size: 10px;
-}
-
-.provenance-track {
-  display: flex;
-  height: 6px;
-  margin-top: 11px;
-  overflow: hidden;
-  border-radius: 1px;
-  background: var(--bg-selected);
-}
-
-.provenance-track span:nth-child(1) {
-  background: var(--accent-strong);
-}
-
-.provenance-track span:nth-child(2) {
-  background: var(--accent-solid);
-}
-
-.provenance-track span:nth-child(3) {
-  background: var(--accent-muted);
-}
-
-.provenance-legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.provenance-legend span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--faint);
-  font-size: 10px;
-}
-
-.provenance-legend i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-}
-
-.provenance-legend .is-local {
-  background: var(--accent-strong);
-}
-
-.provenance-legend .is-remote {
-  background: var(--accent-solid);
-}
-
-.provenance-legend .is-new {
-  background: var(--accent-muted);
-}
-
-.provenance-legend b {
-  color: var(--text-soft);
-  font-family: var(--mono);
-  font-weight: 500;
-}
-
-.activity-section {
-  margin-top: 13px;
-}
-
-.activity-section > header {
-  display: flex;
-  height: 29px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.activity-section > header strong {
-  font-size: 11px;
-  font-weight: 560;
-}
-
-.activity-section > header button {
-  color: var(--text-soft);
-  font-size: 11px;
-}
-
-.activity-section ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.activity-section li {
+.inspector-tabs > button:not(.icon-button) {
   position: relative;
-  display: grid;
-  grid-template-columns: 25px minmax(0, 1fr) auto;
-  align-items: center;
-  min-height: 43px;
-  border-top: 1px solid var(--line-soft);
+  min-width: 67px;
+  padding: 0 11px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.activity-section li:not(:last-child)::after {
+.inspector-tabs > button:not(.icon-button):hover {
+  color: var(--text);
+}
+
+.inspector-tabs > button.is-active {
+  color: var(--text);
+}
+
+.inspector-tabs > button.is-active::after {
   position: absolute;
-  top: 30px;
-  bottom: -13px;
-  left: 10px;
-  width: 1px;
-  background: var(--line);
+  right: 7px;
+  bottom: -1px;
+  left: 7px;
+  height: 2px;
+  background: var(--accent-solid);
   content: '';
 }
 
-.activity-dot {
-  z-index: 1;
-  display: grid;
-  width: 21px;
-  height: 21px;
-  place-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--bg-panel);
-  color: var(--muted);
-}
-
-.activity-dot.is-success {
-  border-color: var(--success-border);
-  color: var(--success);
-}
-
-.activity-dot.is-sync {
-  /* 同步活动尚未表达成功或失败时保持中性，避免把过程图标误读为选中。 */
-  border-color: var(--line-strong);
+.inspector-tabs small {
+  margin-left: 5px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: var(--bg-selected-strong);
   color: var(--text-soft);
-}
-
-.activity-section li > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.activity-section li strong {
-  font-size: 11px;
-  font-weight: 520;
-}
-
-.activity-section li small,
-.activity-section li time {
-  color: var(--faint);
   font-size: 10px;
+}
+
+.inspector__body {
+  min-height: 0;
+  overflow: auto;
 }
 
 /* ==========================================================================
@@ -3865,6 +3631,19 @@ button.sidebar__repo-mark:focus-visible {
   margin: 0;
   color: var(--warning);
   font-size: 10px;
+}
+
+.conflict-resolution__links {
+  display: grid;
+  gap: 4px;
+  max-height: 144px;
+  overflow: auto;
+  font-size: 11px;
+}
+
+.conflict-resolution__links code {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .conflict-resolution__actions {
@@ -8746,6 +8525,26 @@ body.is-resizing-panes {
   font-weight: 650;
 }
 
+.store-limit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.store-limit-fields input {
+  width: 100%;
+}
+
+.store-limit-fields > small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.store-limit-fields > small[role='alert'] {
+  color: var(--danger);
+}
+
 .clone-options {
   margin: 2px 0 14px;
   border: 1px solid var(--line);
@@ -12001,7 +11800,7 @@ body.is-resizing-panes {
 
 .branch-collaboration__summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -14261,8 +14060,6 @@ html[data-theme='light'] .tag-row,
 html[data-theme='light'] .tag-source,
 html[data-theme='light'] .tag-details-grid article,
 html[data-theme='light'] .tag-details-message,
-html[data-theme='light'] .metadata-grid article,
-html[data-theme='light'] .provenance-card,
 html[data-theme='light'] .changed-files,
 html[data-theme='light'] .diff-viewer,
 html[data-theme='light'] .real-data-notice,
@@ -14279,9 +14076,6 @@ html[data-theme='light'] .inline-search,
 html[data-theme='light'] .inspector,
 html[data-theme='light'] .inspector__identity,
 html[data-theme='light'] .inspector__description,
-html[data-theme='light'] .overview-tab,
-html[data-theme='light'] .provenance-card,
-html[data-theme='light'] .activity-dot,
 html[data-theme='light'] .changed-files,
 html[data-theme='light'] .diff-viewer,
 html[data-theme='light'] .working-diff__viewport,
@@ -14295,11 +14089,6 @@ html[data-theme='light'] .tag-row.is-selected {
   color: var(--text);
 }
 
-html[data-theme='light'] .revision-summary h2 {
-  color: var(--text);
-}
-
-html[data-theme='light'] .revision-summary p,
 html[data-theme='light'] .sidebar__instance strong,
 html[data-theme='light'] .sidebar__instance span {
   color: var(--muted);

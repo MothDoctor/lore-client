@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'bun:test'
 
-import type { ChangeFile, Revision } from '../../types'
-import { isRevisionDiffRequestCurrent, projectRevisionInspector } from './useRevisionInspectorData'
+import type { ChangeFile, Revision, RevisionFile } from '../../types'
+import {
+  isRevisionDiffRequestCurrent,
+  projectRevisionInspector,
+  revisionInspectorRetention
+} from './useRevisionInspectorData'
 
 const revision: Revision = {
   id: 'revision-2',
@@ -28,6 +32,14 @@ const change: ChangeFile = {
   staged: false,
   additions: 3,
   deletions: 2
+}
+
+const treeFile: RevisionFile = {
+  id: 'tree-1',
+  name: 'file.ts',
+  path: 'src',
+  size: '1 KB',
+  contentClassification: { kind: 'text', source: 'utf8' }
 }
 
 describe('revision inspector projection', () => {
@@ -64,16 +76,25 @@ describe('revision inspector projection', () => {
     ).toBe(false)
   })
 
+  it('releases large resources when their inspector tab is inactive', () => {
+    expect(revisionInspectorRetention('changes')).toEqual({ changes: true, files: false })
+    expect(revisionInspectorRetention('tree')).toEqual({ changes: false, files: true })
+  })
+
   it('hides stale async results from a previously selected revision', () => {
     const projection = projectRevisionInspector({
       applicationMode: 'tauri',
       selectedRevision: revision,
       demoRevisionFiles: [],
       revisionChanges: [change],
-      revisionChangesRevisionId: 'revision-1'
+      revisionChangesRevisionId: 'revision-1',
+      revisionFiles: [treeFile],
+      revisionFilesRevisionId: 'revision-1'
     })
 
     expect(projection.visibleInspectorFiles).toEqual([])
+    expect(projection.visibleRevisionFiles).toEqual([])
+    expect(projection.revisionTreeReady).toBe(false)
     expect(projection.inspectorRevision).toBe(revision)
   })
 
@@ -83,7 +104,9 @@ describe('revision inspector projection', () => {
       selectedRevision: revision,
       demoRevisionFiles: [],
       revisionChanges: [change],
-      revisionChangesRevisionId: revision.id
+      revisionChangesRevisionId: revision.id,
+      revisionFiles: [treeFile],
+      revisionFilesRevisionId: revision.id
     })
 
     expect(projection.inspectorRevision).toEqual({
@@ -92,15 +115,18 @@ describe('revision inspector projection', () => {
     })
     expect(projection.inspectorRevision?.additions).toBe(10)
     expect(projection.inspectorRevision?.deletions).toBe(4)
+    expect(projection.revisionTreeReady).toBe(true)
   })
 
-  it('derives demo summaries from fixture changes', () => {
+  it('derives demo summaries and immutable tree rows from fixture changes', () => {
     const projection = projectRevisionInspector({
       applicationMode: 'browser-demo',
       selectedRevision: revision,
       demoRevisionFiles: [change],
       revisionChanges: [],
-      revisionChangesRevisionId: ''
+      revisionChangesRevisionId: '',
+      revisionFiles: [],
+      revisionFilesRevisionId: ''
     })
 
     expect(projection.inspectorRevision).toEqual({
@@ -109,5 +135,14 @@ describe('revision inspector projection', () => {
       additions: 3,
       deletions: 2
     })
+    expect(projection.visibleRevisionFiles).toEqual([
+      {
+        id: 'revision-tree-change-1',
+        name: 'file.ts',
+        path: 'src',
+        size: '—',
+        contentClassification: { kind: 'unknown', source: 'deferred' }
+      }
+    ])
   })
 })
