@@ -787,74 +787,35 @@ export function Inspector({
             </span>
           </div>
           <IconButton icon={<Copy size={14} />} label={t('copyFullRevisionId')} onClick={() => void copyRevisionId()} />
-          {activeTab === 'changes' && (
-            <IconButton
-              className="diff-visibility-toggle"
-              icon={
-                preferences.revisionChangesDiffVisible ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />
-              }
-              label={t(preferences.revisionChangesDiffVisible ? 'hideDiffView' : 'showDiffView')}
-              aria-pressed={preferences.revisionChangesDiffVisible}
-              onClick={() => updatePreferences({ revisionChangesDiffVisible: !preferences.revisionChangesDiffVisible })}
-            />
-          )}
+          <IconButton
+            className="diff-visibility-toggle"
+            icon={preferences.revisionChangesDiffVisible ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+            label={t(preferences.revisionChangesDiffVisible ? 'hideDiffView' : 'showDiffView')}
+            aria-pressed={preferences.revisionChangesDiffVisible}
+            onClick={() => updatePreferences({ revisionChangesDiffVisible: !preferences.revisionChangesDiffVisible })}
+          />
         </header>
         <RevisionDescription key={revision.id} revision={revision} />
-        <InspectorTabs
-          activeTab={activeTab}
-          filesChanged={changeListReady ? revision.filesChanged : undefined}
-          onTabChange={onTabChange}
-        />
 
         <div className="inspector__body">
-          {activeTab === 'changes' && (
-            <RevisionChangesWorkspace
-              repositoryPath={repositoryPath}
-              revision={revision}
-              files={files}
-              diffs={diffs}
-              loading={changeListLoading}
-              error={changeListError}
-              diffSourceRevision={revisionDiffSource}
-              onDiffSourceRevisionChange={onRevisionDiffSourceChange}
-              diffLoading={diffLoading}
-              diffError={diffError}
-              notice={diffNotice}
-              onLoadBinaryPreview={onLoadBinaryPreview}
-              onLoadRevisionText={onLoadRevisionText}
-              onPrimaryFileChange={onPrimaryChangeFile}
-              selectionRequest={selectionRequest}
-              onOpenContextMenu={openBatchContextMenu}
-            />
-          )}
-          {activeTab === 'tree' && (
-            <FileTreeTab
-              files={effectiveTreeFiles}
-              changeFiles={files}
-              repositoryName={
-                repositoryPath
-                  .replace(/[\\/]+$/, '')
-                  .split(/[\\/]/)
-                  .at(-1) ?? t('loreRepository')
-              }
-              loading={treeLoading}
-              error={treeError}
-              selectedFileId={treeSelection.primaryId}
-              selectedFileIds={treeSelection.selectedIds}
-              onSelectFile={selectTreeFile}
-              onSelectAll={() => {
-                const ids = effectiveTreeFiles.map((file) => file.id)
-                setTreeSelection({
-                  selectedIds: ids,
-                  primaryId: ids[0] ?? '',
-                  anchorId: ids[0] ?? null
-                })
-              }}
-              onOpenChange={openFileChange}
-              onOpenContextMenu={openTreeContextMenu}
-              onRevealFile={onRevealFile}
-            />
-          )}
+          <RevisionChangesWorkspace
+            repositoryPath={repositoryPath}
+            revision={revision}
+            files={files}
+            diffs={diffs}
+            loading={changeListLoading}
+            error={changeListError}
+            diffSourceRevision={revisionDiffSource}
+            onDiffSourceRevisionChange={onRevisionDiffSourceChange}
+            diffLoading={diffLoading}
+            diffError={diffError}
+            notice={diffNotice}
+            onLoadBinaryPreview={onLoadBinaryPreview}
+            onLoadRevisionText={onLoadRevisionText}
+            onPrimaryFileChange={onPrimaryChangeFile}
+            selectionRequest={selectionRequest}
+            onOpenContextMenu={openBatchContextMenu}
+          />
         </div>
       </aside>
       {contextMenu && (

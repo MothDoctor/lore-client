@@ -378,17 +378,6 @@ export function RevisionFileContextMenu({
         <button
           type="button"
           role="menuitem"
-          disabled={!capabilities.canShowInTree}
-          title={capabilities.canShowInTree ? undefined : t('currentFileAlreadyCompleteFile_57b9')}
-          onMouseEnter={() => setSubmenuKind(null)}
-          onClick={() => closeThen(() => onShowInTree(request.files, primaryFile))}
-        >
-          <ListTree size={15} />
-          <span>{multiple ? t('status.showInFileTreeCount', { count: fileCount }) : t('showInFileTree')}</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
           onMouseEnter={() => setSubmenuKind(null)}
           onClick={() => closeThen(() => onRevealFile(primaryFile))}
         >

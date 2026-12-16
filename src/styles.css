@@ -1856,7 +1856,7 @@ button.sidebar__repo-mark:focus-visible {
 
 .inspector {
   display: grid;
-  grid-template-rows: 42px auto 32px minmax(0, 1fr);
+  grid-template-rows: 42px auto minmax(0, 1fr);
   background: var(--bg-workspace);
 }
 

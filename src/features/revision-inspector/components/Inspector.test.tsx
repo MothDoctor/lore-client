@@ -50,8 +50,8 @@ describe('Revision Inspector history localization', () => {
       const english = render()
       expect(english).toContain('Unknown author')
       expect(english).toContain('Unknown time')
-      expect(english).toContain('inspector-tabs')
-      expect(english).toContain('File Tree')
+      expect(english).not.toContain('inspector-tabs')
+      expect(english).not.toContain('File Tree')
       expect(english).not.toContain('Overview')
       expect(english).toContain('revision-changes-workspace')
 

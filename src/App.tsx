@@ -383,7 +383,7 @@ function App() {
     applicationMode,
     repositoryPath: activeRepository.path,
     selectedRevision,
-    inspectorTab,
+    inspectorTab: 'changes',
     diffPreferences: preferences.diff,
     binaryDiffVisible: preferences.binaryDiffVisible,
     revisionChangesDiffVisible: preferences.revisionChangesDiffVisible,
