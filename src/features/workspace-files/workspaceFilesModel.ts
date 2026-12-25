@@ -7,31 +7,53 @@ export interface WorkspaceFileNode {
   deletedOnly: boolean
 }
 
+// 复用同一个排序器，比较时无需为每对文件分配两个小写字符串。
+const workspaceNameOrder = new Intl.Collator('en-US', { sensitivity: 'accent' })
+
 function compareWorkspaceEntries(left: WorkspaceDirectoryEntry, right: WorkspaceDirectoryEntry): number {
   const leftRank = left.kind === 'file' ? 1 : 0
   const rightRank = right.kind === 'file' ? 1 : 0
   if (leftRank !== rightRank) return leftRank - rightRank
-  const lowerOrder = left.name.toLocaleLowerCase('en-US').localeCompare(right.name.toLocaleLowerCase('en-US'))
+  const lowerOrder = workspaceNameOrder.compare(left.name, right.name)
   if (lowerOrder !== 0) return lowerOrder
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0
 }
 
-/**
- * 合并单层磁盘目录项与当前目录的已删除变更。
- *
- * 本地删除的文件已经不在磁盘上，但对 Perforce 风格的工作区视图来说仍需要可见，
- * 以便用户识别待提交或可恢复的删除项。
- */
+/** 将变更按直接父目录建立索引，避免展开或筛选每个目录时反复扫描全仓变更。 */
+export function indexWorkspaceChanges(changes: readonly ChangeFile[]) {
+  const changesByPath = new Map<string, ChangeFile>()
+  const removedChildren = new Map<string, Map<string, WorkspaceFileNode>>()
+  for (const change of changes) {
+    const fullPath = changeFilePath(change)
+    changesByPath.set(fullPath, change)
+    if (change.status !== 'deleted') continue
+    // 删除整棵目录后，磁盘枚举不再返回它。按每级路径段补齐可展开的只读祖先，
+    // 只有最终叶子绑定真实变更，避免把一个文件的写动作套到整棵树。
+    let parent = ''
+    for (const name of fullPath.split('/')) {
+      if (!name) break
+      const path = parent ? parent + '/' + name : name
+      const directory = path !== fullPath
+      const siblings = removedChildren.get(parent) ?? new Map<string, WorkspaceFileNode>()
+      if (!siblings.has(path))
+        siblings.set(path, {
+          entry: { path, name, kind: directory ? 'directory' : 'file', size: 0 },
+          change: directory ? undefined : change,
+          deletedOnly: true
+        })
+      removedChildren.set(parent, siblings)
+      parent = path
+    }
+  }
+  return { changesByPath, removedChildren }
+}
+
 export function mergeDirectoryEntriesWithChanges(
   directoryPath: string,
   diskEntries: readonly WorkspaceDirectoryEntry[],
-  changes: readonly ChangeFile[]
+  index: ReturnType<typeof indexWorkspaceChanges>
 ): WorkspaceFileNode[] {
-  const changesByPath = new Map<string, ChangeFile>()
-  for (const change of changes) {
-    changesByPath.set(changeFilePath(change), change)
-  }
-
+  const { changesByPath, removedChildren } = index
   const seenPaths = new Set<string>()
   const nodes: WorkspaceFileNode[] = diskEntries.map((entry) => {
     seenPaths.add(entry.path)
@@ -42,30 +64,53 @@ export function mergeDirectoryEntriesWithChanges(
     }
   })
 
-  const normalizedParent = directoryPath
-    .trim()
-    .replaceAll('\\', '/')
-    .replace(/^\/+|\/+$/g, '')
-  for (const change of changes) {
-    if (change.status !== 'deleted') continue
-    const fullPath = changeFilePath(change)
-    const parent = change.path === '.' ? '' : change.path.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
-    if (parent !== normalizedParent || seenPaths.has(fullPath)) continue
-    seenPaths.add(fullPath)
-    nodes.push({
-      entry: {
-        path: fullPath,
-        name: change.name,
-        kind: 'file',
-        size: 0
-      },
-      change,
-      deletedOnly: true
-    })
+  for (const child of removedChildren.get(directoryPath)?.values() ?? []) {
+    if (!seenPaths.has(child.entry.path)) nodes.push(child)
   }
-
   nodes.sort((left, right) => compareWorkspaceEntries(left.entry, right.entry))
   return nodes
+}
+
+/**
+ * 一个快照只保留每个目录的最新投影。更换快照时由调用方整体丢弃索引，
+ * 选择文件、接收锁状态或输入筛选词时不重新合并和排序同一份磁盘列表。
+ */
+export function createDirectoryProjection(index: ReturnType<typeof indexWorkspaceChanges>) {
+  const cache = new Map<
+    string,
+    { entries: readonly WorkspaceDirectoryEntry[] | undefined; nodes: WorkspaceFileNode[] }
+  >()
+  return (directory: string, entries?: readonly WorkspaceDirectoryEntry[]) => {
+    const hit = cache.get(directory)
+    if (hit && hit.entries === entries) return hit.nodes
+    const nodes = mergeDirectoryEntriesWithChanges(directory, entries ?? [], index)
+    cache.set(directory, { entries, nodes })
+    return nodes
+  }
+}
+
+/** 对已加载项建立匹配路径集合。向上补齐祖先后，渲染时不必对每个祖先重复递归扫描后代。 */
+export function matchingWorkspacePaths(
+  query: string,
+  entries: Record<string, WorkspaceDirectoryEntry[]>,
+  index: ReturnType<typeof indexWorkspaceChanges>
+) {
+  const filter = query.trim().toLocaleLowerCase()
+  if (!filter) return null
+  const matched = new Set<string>()
+  const include = (path: string) => {
+    if (!path.toLocaleLowerCase().includes(filter)) return
+    let current = path
+    while (current && !matched.has(current)) {
+      matched.add(current)
+      const slash = current.lastIndexOf('/')
+      if (slash < 0) break
+      current = current.slice(0, slash)
+    }
+  }
+  for (const children of Object.values(entries)) for (const child of children) include(child.path)
+  for (const [path, file] of index.changesByPath) if (file.status === 'deleted') include(path)
+  return matched
 }
 
 /** 收集所有包含本地变更的祖先目录路径，让未展开的文件夹也能显示状态标记。 */
@@ -85,10 +130,7 @@ export function buildDemoDirectoryEntries(
   directoryPath: string,
   files: readonly RepositoryFileReference[]
 ): WorkspaceDirectoryEntry[] {
-  const normalizedParent = directoryPath
-    .trim()
-    .replaceAll('\\', '/')
-    .replace(/^\/+|\/+$/g, '')
+  const normalizedParent = directoryPath.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
   const prefix = normalizedParent ? `${normalizedParent}/` : ''
   const entries = new Map<string, WorkspaceDirectoryEntry>()
 

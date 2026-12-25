@@ -5,6 +5,7 @@ import {
   AppRepositoryOverlays,
   AppShell,
   AppWorkspace,
+  Sidebar,
   WorkspaceTabs,
   type AppUpdateState,
   createPlaceholderRepository,
@@ -29,6 +30,7 @@ import {
   shouldUseBrowserUpdateDialogFixture,
   tags as demoTags
 } from './demo'
+import { BranchOverview } from './features/branches'
 import { useAvailableExternalTools } from './features/external-tools'
 import {
   LocalChanges,
@@ -46,6 +48,7 @@ import {
 import {
   RepositoryWelcome,
   conflictOperationLabel,
+  hasConflict,
   useAuthUrlPrompt,
   runRepositoryMutationLifecycle,
   useRepositoryEntryController,
@@ -67,7 +70,8 @@ import {
   useRevisionFileActions,
   useRevisionInspectorData
 } from './features/revision-inspector'
-import { WorkspaceFilePreview, WorkspaceFilesPanel } from './features/workspace-files'
+import { TagOverview } from './features/tags'
+import { WorkspaceFilePreview, WorkspaceFilesPanel, useWorkspaceFileLock } from './features/workspace-files'
 import { useClientPreferences } from './hooks/useClientPreferences'
 import { useTheme } from './hooks/useTheme'
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout'
@@ -115,6 +119,7 @@ function toWorkspaceFileReference(relativePath: string): RepositoryFileReference
   }
 }
 
+const EMPTY_DEMO_FILES: ChangeFile[] = []
 const applicationMode = getApplicationMode()
 const dependencyGraphFixtureEnabled = shouldUseBrowserDependencyGraphFixture(applicationMode)
 const remoteAuthenticationFixtureEnabled = shouldUseBrowserRemoteAuthenticationFixture(applicationMode)
@@ -158,7 +163,7 @@ function App() {
     }
   }, [preferences.language])
   const { preference, resolvedTheme, setPreference, toggleTheme } = useTheme()
-  const { primaryWidth, resizePrimary, resetLayout } = useWorkspaceLayout()
+  const { primaryWidth, sidebarWidth, resizePrimary, resizeSidebar, resetLayout } = useWorkspaceLayout()
   // 浏览器演示与 Vite 开发构建没有正式签名公钥和发布端点，不执行无意义的更新请求。
   const appUpdater = useAppUpdater(
     applicationMode === 'tauri' && import.meta.env.PROD,
@@ -182,6 +187,7 @@ function App() {
     applyHistory,
     applyAuthorNames,
     isActiveRepository,
+    reorderRepositoryTabs,
     replaceRepositorySession,
     removeRepositorySnapshot
   } = useRepositorySession(applicationMode === 'browser-demo' ? browserDemoSnapshots : [], {
@@ -214,13 +220,14 @@ function App() {
     inspectorTab,
     setInspectorTab,
     revisionRevealRequest,
+    consumeRevealRequest,
     revealRevision,
     handleSearchResult
   } = useAppWorkspaceNavigation({
     preferredInspectorTab: preferences.inspectorTab,
     preferencesReady,
     onInspectorTabPreferenceChange: (inspectorTab) => updatePreferences({ inspectorTab }),
-    onRevisionSelect: setSelectedRevisionId,
+    repositoryKey: activeRepositoryId,
     onBranchSelect: setSelectedBranchId
   })
   const { toast, runtimeInfo, notify, closeToast } = useAppFeedback({
@@ -343,7 +350,15 @@ function App() {
     activeSnapshot?.revisions[0] ??
     null
   const { selectedChangeIds, primaryChangeId, selectedChange, selectedChangeFolder, selectChangeFiles } =
-    useLocalChangeSelection(activeSnapshot?.changes)
+    useLocalChangeSelection(activeSnapshot?.changes, activeRepositoryId)
+  const revealLocalChange = useCallback(
+    (id: string) => {
+      const fileId = changeFileObjectId(id)
+      selectChangeFiles([fileId], fileId)
+      setActiveView('changes')
+    },
+    [selectChangeFiles, setActiveView]
+  )
   const currentRevisionId = activeSnapshot?.repository.revision
   /*
    * 本地更改允许完全收起最右侧 Diff；其他一级视图仍需要 Revision Inspector，
@@ -364,15 +379,13 @@ function App() {
     async (revision: string, path: string) => loadRevisionText(activeRepository.path, revision, path),
     [activeRepository.path]
   )
+  // 浏览和本地变更使用独立的文件预览。后台刷新不能替隐藏的修订面板发出历史树或补丁请求。
+  const visibleRevision = activeView === 'files' || activeView === 'changes' ? null : selectedRevision
   const demoRevisionFiles = useMemo(() => {
-    if (!selectedRevision || !activeSnapshot) {
-      return []
-    }
-    if (applicationMode === 'browser-demo') {
-      return getDemoInspectorFiles(selectedRevision, demoInspectorFiles)
-    }
-    return []
-  }, [activeSnapshot, selectedRevision])
+    return applicationMode === 'browser-demo' && visibleRevision
+      ? getDemoInspectorFiles(visibleRevision, demoInspectorFiles)
+      : EMPTY_DEMO_FILES
+  }, [visibleRevision])
   const {
     visibleInspectorFiles,
     visibleRevisionFiles,
@@ -393,7 +406,7 @@ function App() {
   } = useRevisionInspectorData({
     applicationMode,
     repositoryPath: activeRepository.path,
-    selectedRevision,
+    selectedRevision: visibleRevision,
     inspectorTab: 'changes',
     diffPreferences: preferences.diff,
     binaryDiffVisible: preferences.binaryDiffVisible,
@@ -601,6 +614,7 @@ function App() {
     closeFileHistory,
     createRevision
   } = useLocalChangeActions({
+    busy: Boolean(busyAction),
     applicationMode,
     activeSnapshot,
     activeRepository,
@@ -696,6 +710,10 @@ function App() {
     upsertSnapshot,
     pushCurrentRepository,
     locateRevision: locateRevisionFromTools,
+    openAccounts: () => {
+      setSettingsInitialCategory('accounts')
+      setSettingsOpen(true)
+    },
     authStateVersion: remoteAuthentication.authStateVersion,
     onAuthenticationRequired: remoteAuthentication.requestAuthentication,
     onAuthStateChange: remoteAuthentication.refreshAuthenticationState
@@ -805,7 +823,13 @@ function App() {
                 revisions: activeSnapshot.revisions,
                 branches: activeSnapshot.branches,
                 changes: activeSnapshot.changes,
-                onSelect: handleSearchResult,
+                onSelect: (result) => {
+                  if (result.kind === 'branch') locateSidebarBranchRevision(result.value)
+                  else {
+                    const changeId = handleSearchResult(result)
+                    if (changeId) revealLocalChange(changeId)
+                  }
+                },
                 onClose: () => setSearchOpen(false)
               }
             : null
@@ -971,13 +995,23 @@ function App() {
     if (!selectedWorkspaceFile || !activeSnapshot) return undefined
     return activeSnapshot.changes.find((change) => changeFilePath(change) === selectedWorkspaceFile.path)
   }, [activeSnapshot, selectedWorkspaceFile])
-  const selectedWorkspaceFileLock = useMemo(() => {
-    if (!selectedWorkspaceFile) return undefined
-    return fileLocks.find((lock) => lock.path === selectedWorkspaceFile.path)
-  }, [fileLocks, selectedWorkspaceFile])
+  const workspaceLock = useWorkspaceFileLock(
+    activeRepository.path,
+    activeRepository.branch,
+    selectedWorkspaceFile?.path,
+    activeSnapshot?.loadedAt,
+    applicationMode === 'tauri' &&
+      activeView === 'files' &&
+      activeRepository.remoteState === 'online' &&
+      !selectedWorkspaceChange
+  )
+  const selectedWorkspaceFileLock = selectedWorkspaceChange
+    ? fileLocks.find((lock) => lock.path === selectedWorkspaceFile?.path)
+    : workspaceLock.lock
 
   return (
     <AppShell
+      sidebarWidth={activeSnapshot ? sidebarWidth : 0}
       repository={activeRepository}
       repositoryOpen={Boolean(activeSnapshot)}
       repositoryIcon={activeRepositoryPresentation.displayIcon}
@@ -1014,6 +1048,7 @@ function App() {
         activateSnapshot(retained)
       }}
       onCloseAllRepositories={() => replaceRepositorySession([], [])}
+      onReorderRepositories={reorderRepositoryTabs}
       onRenameRepositoryTab={(repositoryPath, name) => updateRepositoryTabCustomization(repositoryPath, { name })}
       onRestoreRepositoryTabName={(repositoryPath) => updateRepositoryTabCustomization(repositoryPath, { name: null })}
       onRepositoryTabColorChange={(repositoryPath, color) =>
@@ -1035,6 +1070,7 @@ function App() {
       <AppWorkspace
         workspaceRef={attachWorkspaceNode}
         repositoryOpen={Boolean(activeSnapshot)}
+        sidebarWidth={sidebarWidth}
         primaryWidth={primaryWidth}
         inspectorVisible={workspaceInspectorVisible}
       >
@@ -1046,6 +1082,35 @@ function App() {
           />
         ) : (
           <>
+            {/* 显隐和工作区切换都保留同一棵树；换仓库时用真实会话键清除上个仓库的筛选。 */}
+            <Sidebar
+              key={activeRepositoryId}
+              visible={preferences.branchSidebarVisible}
+              repository={activeRepository}
+              branches={activeSnapshot.branches}
+              tags={activeSnapshot.tags}
+              selectedBranchId={selectedBranchId}
+              selectedTagId={selectedTagId}
+              onBranchSelect={locateSidebarBranchRevision}
+              onBranchCheckout={switchBranchFromMenu}
+              onBranchContextMenu={openBranchContextMenu}
+              onTagSelect={selectTag}
+              onTagLocateRevision={locateTagRevision}
+              onTagContextMenu={openTagContextMenu}
+              onOverview={setActiveView}
+              onCreateBranch={openCurrentBranchCreateDialog}
+              onCreateTag={openCurrentTagCreateDialog}
+            />
+            {sidebarWidth > 0 && (
+              <PaneResizer
+                label={t('resizeTheSidebar')}
+                value={sidebarWidth}
+                direction="right"
+                container={workspaceNode}
+                onChange={resizeSidebar}
+                onReset={resetLayout}
+              />
+            )}
             <div className="workspace__primary">
               <WorkspaceTabs
                 activeView={activeView}
@@ -1061,6 +1126,7 @@ function App() {
                     snapshot={activeSnapshot}
                     selectedId={selectedRevisionId}
                     revealRequest={revisionRevealRequest}
+                    onRevealConsumed={consumeRevealRequest}
                     onSelectedIdChange={setSelectedRevisionId}
                     requests={requests}
                     onHistoryChange={applyHistory}
@@ -1075,6 +1141,7 @@ function App() {
 
                 {activeView === 'changes' && (
                   <LocalChanges
+                    key={activeRepositoryId}
                     repositoryPath={activeRepository.path}
                     repositoryIdentity={activeRepository.identity}
                     branches={activeSnapshot.branches}
@@ -1084,6 +1151,7 @@ function App() {
                     fileLockState={fileLockState}
                     lockAvailable={applicationMode === 'tauri'}
                     conflictSession={activeSnapshot.conflictSession}
+                    conflictDetected={hasConflict(activeSnapshot)}
                     selectedIds={selectedChangeIds}
                     busy={Boolean(busyAction)}
                     refreshing={refreshingRepositoryPaths.has(activeRepositoryPath)}
@@ -1118,9 +1186,38 @@ function App() {
                   />
                 )}
 
+                {activeView === 'branches' && (
+                  <BranchOverview
+                    branches={activeSnapshot.branches}
+                    demoMode={applicationMode === 'browser-demo'}
+                    selectedBranchId={selectedBranchId}
+                    onSelect={selectBranch}
+                    onCheckout={switchBranchFromMenu}
+                    onContextMenu={openBranchContextMenu}
+                    onCreate={openCurrentBranchCreateDialog}
+                  />
+                )}
+                {activeView === 'tags' && (
+                  <TagOverview
+                    tags={activeSnapshot.tags}
+                    selectedTagId={selectedTagId}
+                    onSelect={selectTag}
+                    onLocateRevision={locateTagRevision}
+                    onContextMenu={openTagContextMenu}
+                    onCreate={openCurrentTagCreateDialog}
+                  />
+                )}
                 {activeView === 'files' && (
                   <WorkspaceFilesPanel
+                    key={activeRepositoryId}
                     applicationMode={applicationMode}
+                    snapshotVersion={activeSnapshot.loadedAt}
+                    onRefresh={refreshActiveRepositorySnapshot}
+                    refreshing={refreshingRepositoryPaths.has(activeRepositoryPath)}
+                    busy={Boolean(busyAction)}
+                    conflictActive={hasConflict(activeSnapshot)}
+                    selectedLock={selectedWorkspaceFileLock}
+                    selectedLockState={selectedWorkspaceChange ? fileLockState : workspaceLock.state}
                     repositoryPath={activeRepository.path}
                     changes={activeSnapshot.changes}
                     fileLocks={fileLocks}
@@ -1159,6 +1256,7 @@ function App() {
 
                 {activeView === 'changes' ? (
                   <WorkingTreeDiffContainer
+                    key={activeRepositoryId}
                     applicationMode={applicationMode}
                     repositoryPath={activeRepository.path}
                     currentRevisionId={currentRevisionId}
@@ -1170,6 +1268,7 @@ function App() {
                   />
                 ) : activeView === 'files' ? (
                   <WorkspaceFilePreview
+                    key={activeRepositoryId}
                     applicationMode={applicationMode}
                     repositoryPath={activeRepository.path}
                     file={selectedWorkspaceFile}
@@ -1178,14 +1277,11 @@ function App() {
                     onOpenFile={(path) => void openChangeFile(toWorkspaceFileReference(path))}
                     onRevealFile={(path) => void revealCurrentFile(toWorkspaceFileReference(path))}
                     onFileHistory={(path) => void openFileHistory(toWorkspaceFileReference(path), 'history')}
-                    onViewInChanges={(file) => {
-                      const fileId = changeFileObjectId(file.id)
-                      selectChangeFiles([fileId], fileId)
-                      setActiveView('changes')
-                    }}
+                    onViewInChanges={(file) => revealLocalChange(file.id)}
                   />
                 ) : (
                   <Inspector
+                    key={activeRepositoryId}
                     revision={inspectorRevision}
                     files={visibleInspectorFiles}
                     treeFiles={visibleRevisionFiles}
